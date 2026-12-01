@@ -1,16 +1,32 @@
+
 name: Update LLM Models Data
 
 on:
   schedule:
-    # 每天早上 8:00 UTC (台灣時間下午 4:00) 執行
+    # 每天 UTC 08:00（台灣時間 16:00）執行
     - cron: "0 8 * * *"
-  workflow_dispatch: # 允許手動觸發
+
+  # 允許手動觸發
+  workflow_dispatch:
+
+  # main 分支有更新時自動執行
   push:
-    branches: [main, master]
+    branches: [main]
+
+# 避免多個 Workflow 同時更新資料及部署
+concurrency:
+  group: llm-tracker-update
+  cancel-in-progress: false
 
 jobs:
   update-models:
     runs-on: ubuntu-latest
+
+    # 僅允許 main 分支執行
+    if: github.ref == 'refs/heads/main'
+
+    # 避免程式異常導致長時間執行
+    timeout-minutes: 15
 
     permissions:
       contents: write
@@ -18,47 +34,60 @@ jobs:
       id-token: write
 
     steps:
+      # 1. 取得 main 分支最新程式碼
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/checkout@v7
         with:
-          node-version: "18"
+          ref: main
+
+      # 2. 建立 Node.js 環境
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
           cache: "npm"
 
+      # 3. 根據 package-lock.json 安裝套件
       - name: Install dependencies
         run: npm ci
 
+      # 4. 抓取最新 LLM 模型資料
       - name: Fetch LLM models data
         run: node scripts/fetch-models.js
 
+      # 5. 建置前端應用程式
       - name: Build application
         run: npm run build
 
+      # 6. 準備部署檔案
       - name: Prepare deployment files
-        run: ./scripts/prepare-deploy.sh
+        run: bash ./scripts/prepare-deploy.sh
 
+      # 7. 將更新後的模型資料提交至 GitHub
       - name: Commit updated models.json
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
+
           git add public/models.json
+
           if git diff --staged --quiet; then
             echo "No changes to commit"
           else
             git commit -m "Update LLM models data - $(date)"
-            git pull --rebase -Xtheirs origin main
-            git push
+            git push origin main
           fi
 
+      # 8. 設定 GitHub Pages
       - name: Setup Pages
-        uses: actions/configure-pages@v4
+        uses: actions/configure-pages@v6
 
+      # 9. 上傳建置完成的網站檔案
       - name: Upload to GitHub Pages
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: ./dist
 
+      # 10. 部署網站
       - name: Deploy to GitHub Pages
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
